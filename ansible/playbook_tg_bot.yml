@@ -173,12 +173,7 @@
         dest: /opt/tg_bot
         version: ansible
         force: yes
-
-    - name: Remove token from Git
-      command: git remote set-url origin https://github.com/noneuse0/tg_bot.git
-      args:
-        chdir: /opt/tg_bot
-      changed_when: false
+      become_user: tg_bot
 
     - name: Set permissions
       file:
