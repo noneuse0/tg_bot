@@ -133,9 +133,6 @@
   hosts: telegram_bot
   become: yes
 
-  vars:
-    github_token: "{{ lookup('ini', 'GITHUB_TOKEN type=properties file=' + playbook_dir + '/../.env') }}"
-
   tasks:
     - name: Install Python and Git
       apt:
@@ -157,11 +154,10 @@
 
     - name: Download bot from GitHub
       git:
-        repo: "https://x-access-token:{{ github_token }}@github.com/noneuse0/tg_bot.git"
+        repo: https://github.com/noneuse0/tg_bot.git
         dest: /opt/tg_bot
         version: ansible
         force: yes
-      no_log: yes
 
     - name: Remove token from Git
       command: git remote set-url origin https://github.com/noneuse0/tg_bot.git
