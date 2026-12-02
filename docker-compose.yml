@@ -1,0 +1,64 @@
+x-env: &default-env
+  env_file:
+    - .env
+x-common-db: &common-db
+  restart: always
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U \"$${DB_USER}\" -d \"$${DB_NAME}\""]
+    interval: 5s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+
+services:
+  bot:
+    <<: *default-env
+    build:
+      context: ./bot
+    image: bot_image:local
+
+  primary-db:
+    <<: [*default-env, *common-db]
+    build:
+      context: ./db
+    image: db_image:local
+    ports:
+      - 5433:${DB_PORT}
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    command:
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - listen_addresses=*
+    volumes:
+      - db_data:/var/lib/postgresql
+      - ./00_init.sql:/docker-entrypoint-initdb.d/00_init.sql
+      - ./01_repl_hba.sh:/docker-entrypoint-initdb.d/01_repl_hba.sh
+
+  replica-db:
+    <<: [*default-env, *common-db]
+    image: db_image:local
+    ports:
+      - 5434:${DB_REPL_PORT}
+    environment:
+      PGUSER: ${DB_REPL_USER}
+      PGPASSWORD: ${DB_REPL_PASSWORD}
+    volumes:
+      - db_repl_data:/var/lib/postgresql
+      - ./00_repl_user.sh:/00_repl_user.sh:ro
+    command: ["/bin/bash","/00_repl_user.sh"]
+    depends_on:
+      primary-db:
+        condition: service_healthy
+
+volumes:
+  db_data:
+  db_repl_data:
