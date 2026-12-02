@@ -99,15 +99,30 @@
       when: not replica.stat.exists
 
     - name: Copy database from Primary
-      command: >
-        pg_basebackup -h 192.168.250.186
-        -U repl_user
-        -D /var/lib/postgresql/15/main
-        -R -X stream
-        -S replication_slot -P -w
-      become_user: postgres
-      environment:
-        PGPASSFILE: /var/lib/postgresql/.pgpass
+      command:
+        argv:
+          - runuser
+          - -u
+          - postgres
+          - --
+          - env
+          - PGPASSFILE=/var/lib/postgresql/.pgpass
+          - pg_basebackup
+          - -h
+          - 192.168.250.186
+          - -p
+          - "5432"
+          - -U
+          - repl_user
+          - -D
+          - /var/lib/postgresql/15/main
+          - -R
+          - -X
+          - stream
+          - -S
+          - replication_slot
+          - -P
+          - -w
       when: not replica.stat.exists
 
     - name: Start PostgreSQL
@@ -148,7 +163,7 @@
       user:
         name: tg_bot
         system: yes
-        home: /opt/tg_bot
+        home: /home/tg_bot
         create_home: yes
         shell: /usr/sbin/nologin
 
