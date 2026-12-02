@@ -1,0 +1,226 @@
+- name: PostgreSQL Primary
+  hosts: postgres_primary
+  become: yes
+
+  vars:
+    db_password: "{{ lookup('ini', 'DB_PASSWORD type=properties file=' + playbook_dir + '/../.env') }}"
+
+  tasks:
+    - name: Install PostgreSQL
+      apt:
+        name:
+          - postgresql-15
+          - postgresql-client-15
+        state: present
+        update_cache: yes
+
+    - name: Configure PostgreSQL
+      blockinfile:
+        path: /etc/postgresql/15/main/postgresql.conf
+        block: "{{ lookup('file', 'config-postgresql') }}"
+
+    - name: Configure access
+      blockinfile:
+        path: /etc/postgresql/15/main/pg_hba.conf
+        block: "{{ lookup('file', 'pg_hba.conf') }}"
+
+    - name: Restart PostgreSQL
+      service:
+        name: postgresql
+        state: restarted
+        enabled: yes
+
+    - name: Allow ansible to read logs
+      user:
+        name: ansible
+        groups: adm
+        append: yes
+
+    - name: Copy SQL file
+      template:
+        src: schema.sql
+        dest: /tmp/schema.sql
+        owner: postgres
+        group: postgres
+        mode: '0600'
+
+    - name: Execute SQL
+      command: psql -d postgres -f /tmp/schema.sql
+      become_user: postgres
+
+
+- name: PostgreSQL Replica
+  hosts: postgres_replica
+  become: yes
+
+  vars:
+    db_password: "{{ lookup('ini', 'DB_PASSWORD type=properties file=' + playbook_dir + '/../.env') }}"
+
+  tasks:
+    - name: Install PostgreSQL
+      apt:
+        name:
+          - postgresql-15
+          - postgresql-client-15
+        state: present
+        update_cache: yes
+
+    - name: Copy pgpass
+      template:
+        src: pgpass
+        dest: /var/lib/postgresql/.pgpass
+        owner: postgres
+        group: postgres
+        mode: '0600'
+
+    - name: Check replica
+      stat:
+        path: /var/lib/postgresql/replica_ready
+      register: replica
+
+    - name: Stop old PostgreSQL
+      command: pg_ctlcluster 15 main stop
+      failed_when: false
+      when: not replica.stat.exists
+
+    - name: Remove old database files
+      file:
+        path: /var/lib/postgresql/15/main
+        state: absent
+      when: not replica.stat.exists
+
+    - name: Create database directory
+      file:
+        path: /var/lib/postgresql/15/main
+        state: directory
+        owner: postgres
+        group: postgres
+        mode: '0700'
+      when: not replica.stat.exists
+
+    - name: Copy database from Primary
+      command: >
+        pg_basebackup -h 192.168.250.186
+        -U repl_user
+        -D /var/lib/postgresql/15/main
+        -R -X stream
+        -S replication_slot -P -w
+      become_user: postgres
+      environment:
+        PGPASSFILE: /var/lib/postgresql/.pgpass
+      when: not replica.stat.exists
+
+    - name: Start PostgreSQL
+      command: pg_ctlcluster 15 main start
+      when: not replica.stat.exists
+
+    - name: Enable PostgreSQL
+      service:
+        name: postgresql
+        state: started
+        enabled: yes
+
+    - name: Mark replica initialized
+      file:
+        path: /var/lib/postgresql/replica_ready
+        state: touch
+        owner: postgres
+        group: postgres
+      when: not replica.stat.exists
+
+
+- name: Telegram Bot
+  hosts: telegram_bot
+  become: yes
+
+  vars:
+    github_token: "{{ lookup('ini', 'GITHUB_TOKEN type=properties file=' + playbook_dir + '/../.env') }}"
+
+  tasks:
+    - name: Install Python and Git
+      apt:
+        name:
+          - git
+          - python3
+          - python3-venv
+          - python3-pip
+        state: present
+        update_cache: yes
+
+    - name: Create bot user
+      user:
+        name: tg_bot
+        system: yes
+        home: /opt/tg_bot
+        create_home: yes
+        shell: /usr/sbin/nologin
+
+    - name: Download bot from GitHub
+      git:
+        repo: "https://x-access-token:{{ github_token }}@github.com/noneuse0/tg_bot.git"
+        dest: /opt/tg_bot
+        version: ansible
+        force: yes
+      no_log: yes
+
+    - name: Remove token from Git
+      command: git remote set-url origin https://github.com/noneuse0/tg_bot.git
+      args:
+        chdir: /opt/tg_bot
+      changed_when: false
+
+    - name: Set permissions
+      file:
+        path: /opt/tg_bot
+        owner: tg_bot
+        group: tg_bot
+        recurse: yes
+
+    - name: Copy environment file
+      copy:
+        src: "{{ playbook_dir }}/../.env"
+        dest: /opt/tg_bot/.env
+        owner: tg_bot
+        group: tg_bot
+        mode: '0600'
+
+    - name: Remove GitHub token from bot environment
+      lineinfile:
+        path: /opt/tg_bot/.env
+        regexp: '^GITHUB_TOKEN='
+        state: absent
+
+    - name: Create virtual environment
+      command: python3 -m venv /opt/tg_bot/venv
+      args:
+        creates: /opt/tg_bot/venv/bin/python
+
+    - name: Install Python packages
+      pip:
+        requirements: /opt/tg_bot/bot/requirements.txt
+        virtualenv: /opt/tg_bot/venv
+
+    - name: Create bot service
+      copy:
+        dest: /etc/systemd/system/tg-bot.service
+        content: |
+          [Unit]
+          Description=Telegram Bot
+          After=network.target
+
+          [Service]
+          User=tg_bot
+          WorkingDirectory=/opt/tg_bot
+          EnvironmentFile=/opt/tg_bot/.env
+          ExecStart=/opt/tg_bot/venv/bin/python /opt/tg_bot/bot/tg_bot.py
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Start bot
+      systemd:
+        name: tg-bot
+        enabled: yes
+        state: restarted
+        daemon_reload: yes

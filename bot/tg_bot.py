@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 def SSHconnection(command):
     host = os.getenv('RM_HOST')
-    port = os.getenv('RM_PORT')
+    port = int(os.getenv('RM_PORT'))
     username = os.getenv('RM_USER')
     password = os.getenv('RM_PASSWORD')
 
@@ -39,7 +39,7 @@ def SSHconnection(command):
 def DBconnection():
     connection = None
     username = os.getenv('DB_USER')
-    port = os.getenv('DB_PORT')
+    port = int(os.getenv('DB_PORT'))
     host = os.getenv('DB_HOST')
     password = os.getenv('DB_PASSWORD')
     database = os.getenv('DB_NAME')
@@ -75,8 +75,7 @@ def getPhoneNumbers(update: Update, context):
     update.message.reply_text(result_text)
 
 def getReplLogs(update: Update, context):
-    command = "docker logs --tail=50 project-primary-db-1 2>&1 | grep -Ei 'replication|START_REPLICATION|IDENTIFY_SYSTEM|BASE_BACKUP'"
-
+    command = "tail -n 50 /var/log/postgresql/postgresql-15-main.log | grep -E 'replication|START_REPLICATION|IDENTIFY_SYSTEM|BASE_BACKUP'"
     try:
         result = SSHconnection(command)
 
